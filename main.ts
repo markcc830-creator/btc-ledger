@@ -135,6 +135,14 @@ function volatility(s: AssetState): number {
   return Math.sqrt(variance / rets.length);
 }
 
+// Final guard for every emitted order: percentages must be finite integers
+// inside the protocol's 0-100 range, even if an upstream calculation ever
+// produced a fractional, negative, or non-finite value.
+function checkedOrderPct(pct: number): number {
+  if (!Number.isFinite(pct)) return 0;
+  return Math.min(100, Math.max(0, Math.floor(pct)));
+}
+
 function buyDecision(
   asset: string,
   s: AssetState,
@@ -142,6 +150,7 @@ function buyDecision(
   pct: number,
 ): string {
   const equity = equityPbtc();
+  if (!Number.isFinite(equity) || equity <= 0) return '{"action":"hold"}';
   // Never ask for more than the cash on hand can pay for: pending sells do
   // not fund a buy, so size against cash actually settled.
   let pendingBuys = 0;
@@ -155,7 +164,7 @@ function buyDecision(
   const affordable = Math.floor(
     (100 * Math.max(0, cashPbtc - pendingBuys)) / Math.max(1, equity),
   );
-  const size = Math.min(pct, affordable);
+  const size = checkedOrderPct(Math.min(pct, affordable));
   if (size < 20) return '{"action":"hold"}';
   s.pending = {
     action: "buy",
@@ -172,15 +181,16 @@ function sellAllDecision(
   s: AssetState,
   candleTime: number,
 ): string {
+  const pct = checkedOrderPct(100);
   s.pending = {
     action: "sell",
-    pct: 100, // asking for 100% of holdings always closes the position
+    pct, // asking for 100% of holdings always closes the position
     decidedAt: candleTime,
     equityAtDecision: equityPbtc(),
     closeAtDecision: s.lastClose,
   };
   s.lastSellStep = stepIndex;
-  return '{"action":"sell","pct":100}';
+  return `{"action":"sell","pct":${pct}}`;
 }
 
 function decide(asset: string, candleTime: number, open: number, close: number): string {
